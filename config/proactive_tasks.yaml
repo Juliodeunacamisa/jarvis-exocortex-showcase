@@ -1,0 +1,76 @@
+# Tâches proactives JARVIS v2
+# Chaque tâche est déclenchée automatiquement selon son cron.
+# level: GREEN (auto), YELLOW (notifie the Operator), ORANGE (demande approbation)
+
+proactive_tasks:
+
+  - name: veille_quotidienne
+    cron: "0 6 * * *"
+    description: "Faire une veille sur les sujets tagués #veille dans le vault"
+    action: >
+      Rechercher dans le vault les notes taggées avec #veille.
+      Pour chaque sujet trouvé, faire une recherche web (web_search) sur les
+      dernières actualités. Synthétiser en une note dans 99_Inbox/
+      nommée _agent_veille_{date}.md.
+    level: GREEN
+    enabled: true
+
+  - name: digest_inbox
+    cron: "0 8 * * *"
+    description: "Résumer les emails non-lus et préparer un brief WhatsApp"
+    action: >
+      Lire les emails non-lus (email_read). Résumer les 5 plus importants.
+      Préparer un message WhatsApp bref avec le résumé.
+      Enregistrer le digest dans 99_Inbox/_agent_digest_{date}.md.
+    level: YELLOW
+    enabled: true
+
+  - name: revision_vault
+    cron: "0 2 * * 0"
+    description: "Identifier les notes orphelines et enrichir le graphe"
+    action: >
+      Lister les notes sans liens entrants (vault_search orphan:true).
+      Pour chaque note orpheline, proposer des liens [[wikilink]] pertinents
+      basés sur le contenu. Créer un rapport dans 99_Inbox/_agent_orphans_{date}.md.
+    level: GREEN
+    enabled: true
+
+  - name: rapport_hebdo
+    cron: "0 20 * * 5"
+    description: "Synthèse hebdomadaire : projets, notes, anomalies"
+    action: >
+      Faire un tour des projets actifs dans le vault (vault_search status:active).
+      Compter les nouvelles notes créées cette semaine.
+      Synthétiser les apprentissages (recall type:learning-log days:7).
+      Envoyer un rapport WhatsApp et sauvegarder dans 99_Inbox/_agent_rapport_hebdo_{date}.md.
+    level: YELLOW
+    enabled: true
+
+  - name: briefing_soir
+    cron: "0 21 * * *"
+    description: "Bilan de journée + coûts API + plan du lendemain"
+    action: >
+      1. BILAN — Lire le journal de bord du jour dans 99_Inbox/ (fichiers _agent_* créés aujourd'hui).
+         Lister les actions effectuées : recherches, notes créées, emails traités.
+      2. COÛTS — Estimer les coûts API générés (compter les appels Haiku vs Sonnet depuis les logs).
+         Rappel : Haiku ~0.003$/msg, Sonnet ~0.04$/msg.
+      3. PLAN J+1 — Lire le _project_tracker.md (00_Meta_OS/) et les deadlines proches.
+         Proposer 3 actions prioritaires pour le lendemain.
+      4. Sauvegarder dans 99_Inbox/_agent_bilan_{date}.md.
+      5. Envoyer sur WhatsApp avec le préfixe [VOCAL]: pour un message vocal.
+         Format vocal : "Bonsoir the Operator. Voici ton bilan du [date]. [Bilan]. [Coûts estimés]. [Plan demain]."
+    level: YELLOW
+    enabled: true
+
+  - name: mise_a_jour_gantt
+    cron: "0 9 * * 1"
+    description: "Mise à jour hebdomadaire du Project Tracker (Gantt)"
+    action: >
+      Lire le fichier 00_Meta_OS/_project_tracker.md.
+      Pour chaque projet listé, chercher dans le vault les notes récentes (7 derniers jours).
+      Mettre à jour le pourcentage d'avancement et la "Prochaine action" si de nouveaux éléments existent.
+      Ajouter une ligne dans le Log des mises à jour.
+      Sauvegarder via vault_write("00_Meta_OS/_project_tracker.md", <nouveau contenu>).
+      Notifier the Operator sur WhatsApp : "Gantt mis à jour. [X] projets avancés cette semaine."
+    level: GREEN
+    enabled: true

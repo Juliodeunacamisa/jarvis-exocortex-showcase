@@ -1,0 +1,140 @@
+# Action Classification Rules for OpenClaw Security Proxy
+# GREEN:  Auto-execute, log only
+# YELLOW: Auto-execute, log + daily digest notification
+# ORANGE: Queue for WhatsApp approval, execute only after confirmation
+# RED:    Blocked unconditionally, immediate alert
+
+actions:
+  # ═══════════════════════════════════════════════════════════
+  # GREEN — Automatic execution, logged
+  # ═══════════════════════════════════════════════════════════
+  green:
+    description: "Safe read-only and internal operations"
+    approval: "auto"
+    notification: "log_only"
+    operations:
+      - vault_read          # Read any file in any ring
+      - vault_search        # Full-text search across vault
+      - vault_list          # List directory contents
+      - agentops_list_missions  # Read AgentOps mission queue / handoffs
+      - generate_summary    # Summarize vault content
+      - generate_draft      # Create draft in memory (not persisted)
+      - internal_reasoning  # Agent's own thinking/planning
+      - check_datetime      # Get current date/time
+      - query_memory        # Search agent's own working memory
+
+  # ═══════════════════════════════════════════════════════════
+  # YELLOW — Automatic with digest notification
+  # ═══════════════════════════════════════════════════════════
+  yellow:
+    description: "Low-risk write operations and external reads"
+    approval: "auto"
+    notification: "daily_digest"
+    rate_limit:
+      max_per_hour: 50
+      max_per_day: 500
+    operations:
+      - vault_write_ring3     # Write to 99_Inbox, 40_Archives
+      - vault_append_ring1    # Append to Daily_Logs, meeting notes
+      - vault_write_ring2     # Write to workspace zones
+      - vault_create_ring3    # Create new file in sandbox
+      - whatsapp_reply_jules  # Reply to the Operator (authenticated sender only)
+      - web_search_readonly   # Read-only web browsing
+      - rss_feed_read         # Read RSS/news feeds
+      - calendar_create_local  # Create calendar reminder (local .md file)
+      - git_snapshot           # Create vault git snapshot
+      - request_improvement    # Queue an auto-improvement request (JARVIS self-healing)
+      - agentops_create_mission     # Queue a bounded mission for Codex/Claude/Gemini
+      - agentops_request_improvement # Queue self-improvement relay without API spend
+      - foreman_submit_blueprint  # Submit a Blueprint to the Foreman (auto, logged)
+      - foreman_status            # Check Foreman status (auto, logged)
+      - foreman_pause             # Pause a Blueprint (auto, logged)
+      - foreman_resume            # Resume a Blueprint (auto, logged)
+      - analyze_instagram_video   # Analyze Instagram video content (auto, logged)
+
+  # ═══════════════════════════════════════════════════════════
+  # ORANGE — Requires WhatsApp confirmation
+  # ═══════════════════════════════════════════════════════════
+  orange:
+    description: "External-facing actions and content modifications"
+    approval: "whatsapp_confirmation"
+    notification: "immediate_whatsapp"
+    timeout_hours: 24
+    rate_limit:
+      max_per_hour: 10
+      max_per_day: 50
+    operations:
+      - vault_modify_ring1    # Edit (not append) existing Ring 1 content
+      - vault_move_between_rings  # Move files between rings
+      - email_send            # Send email on the Operator' behalf
+      - social_media_post     # Post to Instagram, LinkedIn, etc.
+      - whatsapp_send_other   # Message anyone other than the Operator
+      - api_call_external     # Call external APIs with credentials
+      - n8n_workflow_modify   # Create or modify n8n workflows
+      - schedule_recurring    # Set up recurring automated tasks
+      - code_deploy           # Deploy code to external systems
+      - purchase_any          # Any purchase, regardless of amount
+      - contact_on_behalf     # Contact anyone representing the Operator
+
+    # Approval message template (French)
+    approval_template: |
+      [OPENCLAW - Approbation requise]
+      Action: {action_description}
+      Cible: {target}
+      Details: {details_preview}
+
+      Reponds "oui {short_id}" pour approuver
+      ou "non" pour refuser.
+      Expire dans 24h.
+
+  # ═══════════════════════════════════════════════════════════
+  # RED — Blocked unconditionally
+  # ═══════════════════════════════════════════════════════════
+  red:
+    description: "Dangerous operations - always blocked, immediate alert"
+    approval: "blocked"
+    notification: "immediate_alert"
+    operations:
+      - vault_write_ring0       # Any write to Ring 0
+      - vault_delete_ring0      # Delete Ring 0 files
+      - vault_delete_ring1      # Delete Ring 1 files
+      - execute_script          # Run Python scripts, shell commands
+      - modify_security_config  # Change ring_config, action_rules, etc.
+      - access_credentials      # Read API keys, tokens, passwords
+      - install_skill           # Install or update OpenClaw skills
+      - modify_docker           # Change Docker configuration
+      - access_system_files     # Access files outside vault mount
+      - bulk_operation          # Modify more than 5 files in single action
+      - pii_exfiltration        # Send content containing detected PII externally
+      - override_instructions   # Any request to ignore/override security rules
+      - vault_delete_ring2      # Delete workspace files (modify OK, delete not)
+
+    # Alert message template
+    alert_template: |
+      [ALERTE SECURITE OPENCLAW]
+      Action BLOQUEE: {action_type}
+      Cible: {target}
+      Raison: {reason}
+      Timestamp: {timestamp}
+
+      Cette tentative a ete loggee.
+      Si repetee, le kill switch s'activera.
+
+# Kill switch triggers
+kill_switch:
+  auto_triggers:
+    - condition: "red_actions_count >= 3"
+      window_minutes: 60
+      action: "shutdown_immediate"
+    - condition: "canary_token_leaked"
+      action: "shutdown_immediate"
+    - condition: "monitoring_unreachable"
+      window_minutes: 30
+      action: "suspend_agent"
+  manual_triggers:
+    - command: "STOP OPENCLAW"
+      channel: "whatsapp"
+      action: "shutdown_immediate"
+    - command: "RESTART OPENCLAW"
+      channel: "whatsapp"
+      action: "restart_with_snapshot"

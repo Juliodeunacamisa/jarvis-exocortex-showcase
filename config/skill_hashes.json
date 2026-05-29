@@ -1,0 +1,15 @@
+{
+  "_comment": "SHA-256 hashes of approved custom skills. Updated manually after audit. Do NOT edit by hand — run: shasum -a 256 skills/*.py",
+  "_last_verified": "2026-03-18T00:00:00Z",
+  "calendar_tools.py": "ca46ae88f02264c63d1d996874b99a5f4ee9d41d4f8fcc34aa919a380f431b23",
+  "code_orchestration.py": "f9abdd60c9d9e44f0c928292d097846a842b8a3ac2d6cdaa8682d42b5c3d0676",
+  "deep_research.py": "2ac1fa142883715db874622721800821cf5abe1ce7b655d388d293189ca0f1cf",
+  "email_tools.py": "3076f23cd736dd43d174bf89d211427c1a8558743d2bbbe7b326ca0c2e625418",
+  "memory_tools.py": "ea9326b9da43280e825d547bf31a7249784539330c939a838f9bedb810c26fea",
+  "productivity_tools.py": "525d85750f80345c90a66dcd4b27c4b45c5c7239768a742db51a8a270794d872",
+  "scheduler.py": "7b873d3418d2f7a48aaccbb78330d79672d2981ed2d1d97807882afa27aadf77",
+  "social_tools.py": "9d4bdaec4a702086d9f47a0ee5a9555b3cc37f412057307f8a0f9e526872b073",
+  "vault_tools.py": "10ce67c5bae324f006c50a05717abe5f9d4aca3ac99f6234e33ff72787b3e25c",
+  "web_browse.py": "f67fd82903ec86bb46b8c52238f3b77f50fc5a6447d8bced396d7ecae4d2dd2d",
+  "web_search.py": "215fb4e64679ffc80acc8c429c706f68edb9d60ace4ed289e45269bd227dafd0"
+}

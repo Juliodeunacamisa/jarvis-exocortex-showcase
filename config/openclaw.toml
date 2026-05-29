@@ -1,0 +1,79 @@
+# OpenClaw Hardened Configuration
+# Security-first configuration for Exocortex integration
+# ALL marketplace features disabled, local-only binding
+
+[agent]
+name = "Exocortex-Agent"
+description = "the Operator's autonomous assistant - secured integration"
+# Pin exact version to prevent supply chain attacks via auto-update
+version_pin = "2026.3.12"
+
+[skills]
+# CRITICAL: Disable ClawHub marketplace entirely
+# The ClawHavoc attack (824+ malicious skills) makes this mandatory
+marketplace_enabled = false
+auto_install = false
+allow_unsigned = false
+# Only load skills from this directory (mounted read-only in Docker)
+custom_skills_dir = "/opt/openclaw/skills"
+# Verify skill integrity at startup via SHA-256 hashes
+verify_hashes = true
+hash_file = "/etc/openclaw/skill_hashes.json"
+
+[network]
+# CRITICAL: Bind to localhost ONLY
+# Default 0.0.0.0 binding exposed 135,000+ instances publicly
+bind_address = "127.0.0.1"
+port = 18789
+allow_remote = false
+cors_enabled = false
+# No WebSocket upgrades (attack surface reduction)
+websocket_enabled = false
+
+[security]
+# Disable arbitrary code execution (CVE-2026-25253 mitigation)
+disable_code_execution = true
+sandbox_mode = "strict"
+# File size limits
+max_file_size_bytes = 1048576  # 1MB
+# Only allow safe file types
+allowed_file_extensions = [".md", ".txt", ".json", ".yaml", ".csv"]
+# Reject requests from non-localhost origins
+require_localhost_origin = true
+# Session timeout (force re-authentication after inactivity)
+session_timeout_minutes = 60
+
+[telemetry]
+# Disable all telemetry (data sovereignty)
+enabled = false
+crash_reports = false
+usage_analytics = false
+
+[memory]
+# Agent memory is managed externally by our memory_manager.py
+external_memory = true
+# Don't persist conversations to disk (Redis handles this)
+persist_conversations = false
+
+[logging]
+# Structured JSON logging for audit trail
+format = "json"
+level = "info"
+# Log to stdout (captured by Docker)
+output = "stdout"
+# Include request/response bodies in logs (for audit)
+log_bodies = true
+
+[channels]
+# Only WhatsApp channel enabled
+[channels.whatsapp]
+enabled = true
+# All other channels disabled
+[channels.telegram]
+enabled = false
+[channels.discord]
+enabled = false
+[channels.signal]
+enabled = false
+[channels.slack]
+enabled = false

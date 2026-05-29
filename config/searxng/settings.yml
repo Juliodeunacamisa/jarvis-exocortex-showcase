@@ -1,0 +1,63 @@
+# SearXNG configuration for JARVIS v2
+# Self-hosted meta-search — no tracking, no API keys needed
+
+use_default_settings: true
+
+general:
+  debug: false
+  instance_name: "JARVIS Search"
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  default_lang: "fr"
+  formats:
+    - html
+    - json
+
+server:
+  port: 8080
+  bind_address: "0.0.0.0"
+  secret_key: "change_me_random_secret"
+  limiter: false
+  image_proxy: false
+
+ui:
+  static_use_hash: false
+
+enabled_plugins:
+  - 'Hash plugin'
+  - 'Self Informations'
+
+engines:
+  - name: google
+    engine: google
+    shortcut: g
+    language: "fr"
+    disabled: false
+
+  - name: bing
+    engine: bing
+    shortcut: b
+    disabled: false
+
+  - name: duckduckgo
+    engine: duckduckgo
+    shortcut: ddg
+    disabled: false
+
+  - name: wikipedia
+    engine: wikipedia
+    shortcut: wp
+    language: "fr"
+    disabled: false
+
+  - name: github
+    engine: github
+    shortcut: gh
+    disabled: false
+
+  - name: stackoverflow
+    engine: stackoverflow
+    shortcut: so
+    disabled: false

@@ -1,0 +1,117 @@
+# Ring Configuration - Zone-Based Access Control for OpenClaw
+# Ring 0: SACROSANCT - Read-only, no exceptions
+# Ring 1: PROTECTED  - Read + append-only
+# Ring 2: WORKSPACE  - Read + write with logging
+# Ring 3: SANDBOX    - Free write with logging
+
+rings:
+  # ═══════════════════════════════════════════════════════════
+  # RING 0 — SACROSANCT (read-only, no agent writes ever)
+  # ═══════════════════════════════════════════════════════════
+  ring_0:
+    description: "Identity, mental models, finances, legal, scripts, vault config"
+    permissions: ["read"]
+    paths:
+      # Identity & cognitive framework
+      - "00_Meta_OS/Profile_Operator.md"
+      - "00_Meta_OS/Mental_Models/**"
+      - "00_Meta_OS/Dashboard.md"
+      - "00_Meta_OS/Strategie_Integration_Cours.md"
+      - "00_Meta_OS/Templates/**"
+
+      # Vault configuration
+      - ".obsidian/**"
+
+      # Root-level scripts (can modify filesystem)
+      - "build_brain.py"
+      - "inject_concepts.py"
+      - "expand_gymbro.py"
+      - "Lien.md"
+      - "*.canvas"
+
+      # Business-sensitive files
+      - "10_Projects/Pj_RevUP/Finance/**"
+      - "10_Projects/Pj_RevUP/00_Index.md"
+      - "10_Projects/Pj_GYMBRO_MVP/04_Marketing_Store/01_Legal_Documents.md"
+      - "10_Projects/Pj_GYMBRO_MVP/01_Product_Specs/01_Data_Structure.md"
+      - "10_Projects/Pj_Instagram_Launch/Campagne marketing autonomes.md"
+
+      # AI architecture research (meta-risk: agent modifying its own design)
+      - "10_Projects/Pj_IA_Protagonist/**"
+
+      # Security configuration (self-protection)
+      - "openclaw-integration/config/**"
+      - "openclaw-integration/docker-compose.yml"
+      - "openclaw-integration/.env*"
+
+  # ═══════════════════════════════════════════════════════════
+  # RING 1 — PROTECTED (read + append-only)
+  # ═══════════════════════════════════════════════════════════
+  ring_1:
+    description: "Daily logs, admin docs, meeting notes, area indexes"
+    permissions: ["read", "append"]
+    paths:
+      - "00_Meta_OS/Daily_Logs/**"
+      - "10_Projects/Pj_GYMBRO_MVP/00_Admin_Strategie/**"
+      - "10_Projects/Pj_GYMBRO_MVP/00_Index.md"
+      - "10_Projects/Pj_GYMBRO_MVP/01_Product_Specs/00_User_Stories_MVP.md"
+      - "10_Projects/Pj_GYMBRO_MVP/01_Product_Specs/02_Flux_Navigation.md"
+      - "10_Projects/Pj_RevUP/Reunions/**"
+      - "10_Projects/Pj_RevUP/Rapports_IA/**"
+      - "10_Projects/Pj_RevUP/Idees/**"
+      - "10_Projects/Pj_RevUP/Automatisations/**"
+      - "30_Resources/Res_Tech_Documentation/**"
+      - "20_Areas/*/00_Index.md"
+
+  # ═══════════════════════════════════════════════════════════
+  # RING 2 — WORKSPACE (read + write with logging)
+  # ═══════════════════════════════════════════════════════════
+  ring_2:
+    description: "Active development zones, design, code, prompts"
+    permissions: ["read", "write", "create"]
+    constraints:
+      max_writes_per_hour: 20
+      max_file_size_bytes: 1048576  # 1MB
+      allowed_extensions: [".md", ".txt", ".json", ".yaml"]
+      require_git_snapshot: true
+    paths:
+      - "10_Projects/Pj_GYMBRO_MVP/02_Design_UI_UX/**"
+      - "10_Projects/Pj_GYMBRO_MVP/03_Tech_Development/**"
+      - "10_Projects/Pj_GYMBRO_MVP/99_Futur_V2_Icebox/**"
+      - "10_Projects/Pj_GYMBRO_MVP/04_Marketing_Store/00_ASO_Metadata.md"
+      - "10_Projects/Pj_RevUP/Site web/**"
+      - "10_Projects/Pj_RevUP/Business_Plan/**"
+      - "30_Resources/Res_Prompt_Library/**"
+      - "30_Resources/Res_Laval_Courses/**"
+      - "30_Resources/Res_Kedge_Courses/**"
+      - "20_Areas/Area_Career_Network/**"
+
+  # ═══════════════════════════════════════════════════════════
+  # RING 3 — SANDBOX (free write with logging)
+  # ═══════════════════════════════════════════════════════════
+  ring_3:
+    description: "Inbox, archives, attachments - agent workspace"
+    permissions: ["read", "write", "create", "delete"]
+    constraints:
+      max_writes_per_hour: 50
+      max_file_size_bytes: 5242880  # 5MB
+      allowed_extensions: [".md", ".txt", ".json", ".yaml", ".csv"]
+    paths:
+      - "99_Inbox/**"
+      - "40_Archives/**"
+      - "_attachments/**"
+
+# Default rule: any path not matching above is Ring 0 (deny writes)
+default_ring: 0
+
+# PII patterns that trigger RED alert if found in outbound content
+pii_detection:
+  patterns:
+    email: '[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}'
+    phone_fr: '(?:\+33|0)[1-9](?:[\s.-]?\d{2}){4}'
+    phone_intl: '\+\d{1,3}[\s.-]?\d{4,14}'
+    iban: '[A-Z]{2}\d{2}[\s]?\d{4}[\s]?\d{4}[\s]?\d{4}[\s]?\d{4}'
+    credit_card: '\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}'
+  # Known-safe PII that can be used internally (never exposed externally)
+  whitelist:
+    - "user@example.com"  # operator-owned email, for sending FROM only

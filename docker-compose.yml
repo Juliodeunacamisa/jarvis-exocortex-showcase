@@ -1,0 +1,378 @@
+version: "3.8"
+
+# ============================================================
+#  JARVIS v2 — Docker Compose
+#  Architecture: 3-tier LLM router + GraphRAG + Web access
+# ============================================================
+
+networks:
+  # Public-facing: Caddy only
+  frontend:
+    driver: bridge
+
+  # Internal services: security proxy, redis, postgres, monitoring
+  middleware:
+    driver: bridge
+    internal: true
+
+  # Local AI + graph DB: Ollama, Neo4j, Chroma (no internet)
+  backend:
+    driver: bridge
+    internal: true
+
+  # Web access layer: OpenClaw ↔ SearXNG ↔ Browserless
+  # NOT internal: SearXNG and Browserless need internet
+  webaccess:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  redis-data:
+  caddy-data:
+  ollama-data:
+  neo4j-data:
+  chroma-data:
+
+services:
+
+  # ──────────────────────────────────────────────
+  # 1. Caddy  –  reverse proxy + automatic TLS
+  # ──────────────────────────────────────────────
+  caddy:
+    image: caddy:2.9-alpine
+    environment:
+      DOMAIN: "${DOMAIN}"
+    ports:
+      - "443:443"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks:
+      - frontend
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # 2. WhatsApp Bridge  –  webhook ingress
+  # ──────────────────────────────────────────────
+  whatsapp-bridge:
+    build: ./whatsapp-bridge
+    environment:
+      WHATSAPP_PHONE_ID: ${WHATSAPP_PHONE_ID}
+      WHATSAPP_TOKEN: ${WHATSAPP_TOKEN}
+      ALLOWED_SENDER: ${OPERATOR_PHONE_NUMBER}
+      SECURITY_PROXY_URL: "http://security-proxy:8000"
+    networks:
+      - frontend
+      - middleware
+    depends_on:
+      - security-proxy
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # 3. Security Proxy  –  3-tier LLM router + gating
+  # ──────────────────────────────────────────────
+  security-proxy:
+    build: ./security-proxy
+    environment:
+      DATABASE_URL: "postgresql://openclaw:${POSTGRES_PASSWORD}@postgres:5432/audit"
+      REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+      OPENCLAW_URL: "http://openclaw:18789"
+      CONFIG_DIR: "/app/config"
+      VAULT_PATH: "/app/vault"
+
+      # Tier 1: Ollama (local, free)
+      OLLAMA_URL: "http://ollama:11434/v1"
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-llama3.2}"
+
+      # API Keys
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+
+      # Tier 2: Sonnet via OpenRouter (tâches intermédiaires)
+      TIER2_URL: "${TIER2_URL:-https://openrouter.ai/api/v1}"
+      TIER2_MODEL: "${TIER2_MODEL:-anthropic/claude-sonnet-4-6}"
+      TIER2_API_KEY: "${TIER2_API_KEY:-${OPENROUTER_API_KEY}}"
+      TIER2_API_FORMAT: "${TIER2_API_FORMAT:-auto}"
+
+      # Tier 3: Opus 4.6 via OpenRouter (raisonnement avancé)
+      TIER3_URL: "${TIER3_URL:-https://openrouter.ai/api/v1}"
+      TIER3_MODEL: "${TIER3_MODEL:-anthropic/claude-opus-4-6}"
+      TIER3_API_KEY: "${TIER3_API_KEY:-${OPENROUTER_API_KEY}}"
+      TIER3_API_FORMAT: "${TIER3_API_FORMAT:-auto}"
+
+      # GraphRAG (auto-enrichissement du contexte vault)
+      GRAPHRAG_NEO4J_URL: "bolt://neo4j:7687"
+      GRAPHRAG_NEO4J_PASSWORD: "${NEO4J_PASSWORD}"
+      GRAPHRAG_CHROMA_URL: "http://chroma:8000"
+
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+    volumes:
+      - ./config:/app/config:ro
+      - ${VAULT_HOST_PATH:-../../..}:/app/vault:ro
+      - ./graphrag:/app/graphrag:ro
+    networks:
+      - middleware
+      - backend
+      - webaccess   # Accès Internet pour appeler OpenRouter
+    depends_on:
+      - redis
+      - postgres
+      - openclaw
+      - ollama
+      - neo4j
+      - chroma
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1"
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # 4. OpenClaw  –  agent runtime (with web access)
+  # ──────────────────────────────────────────────
+  openclaw:
+    image: ghcr.io/openclaw/openclaw:2026.3.12
+    environment:
+      OPENCLAW_HOST: "127.0.0.1"
+      OPENCLAW_PORT: "18789"
+      OPENCLAW_DISABLE_AUTO_UPDATE: "true"
+      OPENCLAW_TELEMETRY: "disabled"
+
+      # LLM Provider — OpenRouter (cerveau de l'agent)
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"
+
+      # Vault path (read-write: agent writes to 99_Inbox/, Ring 1-3)
+      VAULT_PATH: "/opt/vault"
+
+      # Web access (SearXNG + Browserless via webaccess network)
+      SEARXNG_URL: "http://searxng:8080"
+      BROWSERLESS_URL: "http://browserless:3000"
+
+      # GraphRAG (Neo4j + Chroma via backend network)
+      GRAPHRAG_NEO4J_URL: "bolt://neo4j:7687"
+      GRAPHRAG_NEO4J_PASSWORD: "${NEO4J_PASSWORD}"
+      GRAPHRAG_CHROMA_URL: "http://chroma:8000"
+    networks:
+      - backend     # Ollama, Neo4j, Chroma, security-proxy
+      - webaccess   # SearXNG, Browserless (internet access)
+    volumes:
+      - ${VAULT_HOST_PATH:-../../..}:/opt/vault     # real EXOCORTEX vault; set VAULT_HOST_PATH to override
+      - ./skills:/opt/openclaw/skills:ro            # curated skills only
+      - ./config:/opt/openclaw/config:ro            # ring config, action rules
+      - ./config/openclaw.json:/root/.openclaw/openclaw.json:ro  # default model config
+      - ./graphrag:/opt/openclaw/graphrag:ro        # GraphRAG modules
+    ports:
+      - "127.0.0.1:18789:18790"   # Dashboard OpenClaw via socat proxy (localhost only)
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=200M
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+          cpus: "2"
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # 5. Ollama  –  Tier 1 local LLM (free)
+  #    After first boot: docker exec <container> ollama pull llama3.2
+  # ──────────────────────────────────────────────
+  ollama:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_KEEP_ALIVE: "10m"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes:
+      - ollama-data:/root/.ollama
+    networks:
+      - backend
+    deploy:
+      resources:
+        limits:
+          memory: 8G
+          cpus: "4"
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # 6. SearXNG  –  self-hosted meta-search engine
+  # ──────────────────────────────────────────────
+  searxng:
+    image: searxng/searxng:latest
+    environment:
+      SEARXNG_BASE_URL: "http://searxng:8080"
+    volumes:
+      - ./config/searxng:/etc/searxng:ro
+    networks:
+      - webaccess   # needs internet for search aggregation
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # 7. Browserless  –  headless Playwright browser
+  # ──────────────────────────────────────────────
+  browserless:
+    image: browserless/chrome:latest
+    environment:
+      MAX_CONCURRENT_SESSIONS: "3"
+      MAX_QUEUE_LENGTH: "10"
+      CONNECTION_TIMEOUT: "30000"
+      ENABLE_DEBUGGER: "false"
+      ENABLE_CORS: "false"
+    networks:
+      - webaccess   # needs internet for page loading
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: "1"
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # 8. Neo4j  –  knowledge graph (GraphRAG)
+  # ──────────────────────────────────────────────
+  neo4j:
+    image: neo4j:5.18-community
+    environment:
+      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD}"
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_dbms_security_procedures_unrestricted: "apoc.*"
+      NEO4J_dbms_memory_heap_initial__size: "512m"
+      NEO4J_dbms_memory_heap_max__size: "2g"
+      NEO4J_dbms_memory_pagecache_size: "512m"
+    volumes:
+      - neo4j-data:/data
+      - ./graphrag/schema.cypher:/var/lib/neo4j/import/schema.cypher
+    networks:
+      - backend
+    ports:
+      - "127.0.0.1:7474:7474"
+      - "127.0.0.1:7687:7687"
+    deploy:
+      resources:
+        limits:
+          memory: 3G
+          cpus: "1"
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # 9. Chroma  –  vector store (GraphRAG embeddings)
+  # ──────────────────────────────────────────────
+  chroma:
+    image: chromadb/chroma:1.4.1
+    environment:
+      ANONYMIZED_TELEMETRY: "false"
+      IS_PERSISTENT: "TRUE"
+    volumes:
+      - chroma-data:/chroma/chroma
+    networks:
+      - backend
+    ports:
+      - "127.0.0.1:8001:8000"
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: "1"
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # 9b. GraphRAG Ingester – live vault → Neo4j + Chroma index
+  # ──────────────────────────────────────────────
+  graphrag-ingester:
+    build: ./graphrag
+    environment:
+      VAULT_PATH: "/app/vault"
+      GRAPHRAG_NEO4J_URL: "bolt://neo4j:7687"
+      GRAPHRAG_NEO4J_PASSWORD: "${NEO4J_PASSWORD}"
+      GRAPHRAG_CHROMA_URL: "http://chroma:8000"
+      GRAPH_SCHEMA_PATH: "/app/graphrag/schema.cypher"
+      GRAPHRAG_POLL_INTERVAL_SECONDS: "${GRAPHRAG_POLL_INTERVAL_SECONDS:-15}"
+      GRAPHRAG_FULL_REINGEST_INTERVAL_SECONDS: "${GRAPHRAG_FULL_REINGEST_INTERVAL_SECONDS:-21600}"
+      ANONYMIZED_TELEMETRY: "false"
+    volumes:
+      - ${VAULT_HOST_PATH:-../../..}:/app/vault:ro
+    networks:
+      - backend
+    depends_on:
+      - neo4j
+      - chroma
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # 10. Redis  –  approval queue & rate-limit state
+  # ──────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis-data:/data
+    networks:
+      - middleware
+    command: >-
+      redis-server
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+      --requirepass ${REDIS_PASSWORD}
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # 11. PostgreSQL  –  audit log persistence
+  # ──────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: audit
+      POSTGRES_USER: openclaw
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./monitoring/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    networks:
+      - middleware
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # 12. Vault Sync  –  vault ingestion + GraphRAG watchdog
+  # ──────────────────────────────────────────────
+  vault-sync:
+    build: ./vault-sync
+    environment:
+      VAULT_PATH: "/app/vault"
+      GRAPHRAG_NEO4J_URL: "bolt://neo4j:7687"
+      GRAPHRAG_NEO4J_PASSWORD: "${NEO4J_PASSWORD}"
+      GRAPHRAG_CHROMA_URL: "http://chroma:8000"
+    volumes:
+      - ./vault:/app/vault
+      - ./graphrag:/app/graphrag:ro
+    networks:
+      - backend
+    depends_on:
+      - neo4j
+      - chroma
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # 13. Monitoring  –  anomaly detection + proactive scheduler
+  # ──────────────────────────────────────────────
+  monitoring:
+    build: ./monitoring
+    environment:
+      DATABASE_URL: "postgresql://openclaw:${POSTGRES_PASSWORD}@postgres:5432/audit"
+      REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+      WHATSAPP_BRIDGE_URL: "http://whatsapp-bridge:3000"
+      CONFIG_DIR: "/app/config"
+      VAULT_PATH: "/app/vault"
+    volumes:
+      - ./config:/app/config:ro
+      - ${VAULT_HOST_PATH:-../../..}:/app/vault:ro
+    networks:
+      - middleware
+    depends_on:
+      - postgres
+      - redis
+    restart: unless-stopped

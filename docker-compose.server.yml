@@ -1,0 +1,418 @@
+version: "3.8"
+
+# ============================================================
+#  JARVIS v2 — CAX21 deployment (8GB ARM64)
+#  Architecture : 2 chambres séparées
+#    → Chambre JARVIS : /opt/jarvis/ (ce fichier)
+#    → Chambre n8n    : /opt/n8n/
+#    → Porte d'entrée : /opt/gateway/ (Caddy partagé)
+# ============================================================
+
+# Les réseaux backend et webaccess sont créés manuellement
+# avant le premier déploiement :
+#   docker network create gateway
+#   docker network create jarvis_backend
+#   docker network create jarvis_webaccess
+
+networks:
+  backend:
+    external: true
+    name: jarvis_backend
+  webaccess:
+    external: true
+    name: jarvis_webaccess
+  gateway:
+    external: true
+    name: gateway
+
+volumes:
+  postgres-data:
+  redis-data:
+  neo4j-data:
+  chroma-data:
+  whisper-cache:
+  foreman-workspace:
+
+services:
+
+  # ──────────────────────────────────────────────
+  # SearXNG  –  web search (no API key needed)
+  # ──────────────────────────────────────────────
+  searxng:
+    image: searxng/searxng:latest
+    container_name: jarvis-searxng
+    environment:
+      SEARXNG_BASE_URL: "http://searxng:8080"
+    volumes:
+      - ./config/searxng:/etc/searxng:ro
+    networks:
+      - webaccess
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # Neo4j  –  knowledge graph (GraphRAG)
+  # ──────────────────────────────────────────────
+  neo4j:
+    image: neo4j:5.18-community
+    container_name: jarvis-neo4j
+    environment:
+      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD}"
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_dbms_security_procedures_unrestricted: "apoc.*"
+      NEO4J_dbms_memory_heap_initial__size: "256m"
+      NEO4J_dbms_memory_heap_max__size: "512m"
+      NEO4J_dbms_memory_pagecache_size: "256m"
+    volumes:
+      - neo4j-data:/data
+      - ./graphrag/schema.cypher:/var/lib/neo4j/import/schema.cypher
+    networks:
+      - backend
+    ports:
+      - "127.0.0.1:7474:7474"
+      - "127.0.0.1:7687:7687"
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # Chroma  –  vector store (GraphRAG embeddings)
+  # ──────────────────────────────────────────────
+  chroma:
+    image: chromadb/chroma:1.4.1
+    container_name: jarvis-chroma
+    environment:
+      ANONYMIZED_TELEMETRY: "false"
+      IS_PERSISTENT: "TRUE"
+    volumes:
+      - chroma-data:/chroma/chroma
+    networks:
+      - backend
+    ports:
+      - "127.0.0.1:8001:8000"
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # GraphRAG Ingester – live vault → Neo4j + Chroma index
+  # ──────────────────────────────────────────────
+  graphrag-ingester:
+    build: ./graphrag
+    container_name: jarvis-graphrag-ingester
+    environment:
+      VAULT_PATH: "/app/vault"
+      GRAPHRAG_NEO4J_URL: "bolt://neo4j:7687"
+      GRAPHRAG_NEO4J_PASSWORD: "${NEO4J_PASSWORD}"
+      GRAPHRAG_CHROMA_URL: "http://chroma:8000"
+      GRAPH_SCHEMA_PATH: "/app/graphrag/schema.cypher"
+      GRAPHRAG_POLL_INTERVAL_SECONDS: "${GRAPHRAG_POLL_INTERVAL_SECONDS:-15}"
+      GRAPHRAG_FULL_REINGEST_INTERVAL_SECONDS: "${GRAPHRAG_FULL_REINGEST_INTERVAL_SECONDS:-21600}"
+      ANONYMIZED_TELEMETRY: "false"
+    volumes:
+      - ${VAULT_HOST_PATH:-./vault}:/app/vault:ro
+    networks:
+      - backend
+    depends_on:
+      - neo4j
+      - chroma
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # Redis  –  approval queue & rate-limit state
+  # ──────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: jarvis-redis
+    volumes:
+      - redis-data:/data
+    networks:
+      - backend
+    command: >-
+      redis-server
+      --maxmemory 128mb
+      --maxmemory-policy allkeys-lru
+      --requirepass ${REDIS_PASSWORD}
+    deploy:
+      resources:
+        limits:
+          memory: 160M
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # PostgreSQL  –  audit log persistence
+  # ──────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: jarvis-postgres
+    environment:
+      POSTGRES_DB: audit
+      POSTGRES_USER: openclaw
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./monitoring/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    networks:
+      - backend
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # OpenClaw  –  agent runtime (cerveau de JARVIS)
+  # Accès vault en read-write pour écrire dans 99_Inbox/
+  # ──────────────────────────────────────────────
+  openclaw:
+    image: ghcr.io/openclaw/openclaw:2026.3.12
+    container_name: jarvis-openclaw
+    environment:
+      OPENCLAW_HOST: "0.0.0.0"
+      OPENCLAW_PORT: "18789"
+      OPENCLAW_DISABLE_AUTO_UPDATE: "true"
+      OPENCLAW_TELEMETRY: "disabled"
+
+      # LLM Provider — OpenRouter (cerveau de l'agent)
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"
+
+      # Vault path (read-write: agent writes to 99_Inbox/, Ring 1-3)
+      VAULT_PATH: "/opt/vault"
+
+      # Web access (SearXNG via webaccess network)
+      SEARXNG_URL: "http://searxng:8080"
+
+      # GraphRAG (Neo4j + Chroma via backend network)
+      GRAPHRAG_NEO4J_URL: "bolt://neo4j:7687"
+      GRAPHRAG_NEO4J_PASSWORD: "${NEO4J_PASSWORD}"
+      GRAPHRAG_CHROMA_URL: "http://chroma:8000"
+    networks:
+      - backend
+      - webaccess
+    volumes:
+      - ${VAULT_HOST_PATH:-./vault}:/opt/vault      # EXOCORTEX vault (synced from Mac)
+      - ./skills:/opt/openclaw/skills:ro            # curated skills only
+      - ./config:/opt/openclaw/config:ro            # ring config, action rules
+      - ./config/openclaw.json:/root/.openclaw/openclaw.json:ro
+      - ./graphrag:/opt/openclaw/graphrag:ro        # GraphRAG modules
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=200M
+    depends_on:
+      - neo4j
+      - chroma
+      - redis
+      - searxng
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # Vault Sync  –  vault ingestion + GraphRAG watchdog
+  # Surveille le vault et met à jour Neo4j + Chroma
+  # ──────────────────────────────────────────────
+  vault-sync:
+    build: ./vault-sync
+    container_name: jarvis-vault-sync
+    environment:
+      VAULT_PATH: "/app/vault"
+      GRAPHRAG_NEO4J_URL: "bolt://neo4j:7687"
+      GRAPHRAG_NEO4J_PASSWORD: "${NEO4J_PASSWORD}"
+      GRAPHRAG_CHROMA_URL: "http://chroma:8000"
+    volumes:
+      - ${VAULT_HOST_PATH:-./vault}:/app/vault:ro
+      - ./graphrag:/app/graphrag:ro
+    networks:
+      - backend
+    depends_on:
+      - neo4j
+      - chroma
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # Security Proxy  –  3-tier LLM router + gating
+  # ──────────────────────────────────────────────
+  security-proxy:
+    build: ./security-proxy
+    container_name: jarvis-proxy
+    environment:
+      DATABASE_URL: "postgresql://openclaw:${POSTGRES_PASSWORD}@postgres:5432/audit"
+      REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+      OPENCLAW_URL: "http://openclaw:18789"
+      CONFIG_DIR: "/app/config"
+      VAULT_PATH: "/app/vault"
+      SEARXNG_URL: "http://searxng:8080"
+      GRAPHRAG_NEO4J_URL: "bolt://neo4j:7687"
+      GRAPHRAG_NEO4J_PASSWORD: "${NEO4J_PASSWORD}"
+      GRAPHRAG_CHROMA_URL: "http://chroma:8000"
+      OLLAMA_URL: "http://localhost:11434/v1"
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-llama3.2}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+      TIER2_URL: "${TIER2_URL:-https://openrouter.ai/api/v1}"
+      TIER2_MODEL: "${TIER2_MODEL:-anthropic/claude-sonnet-4-6}"
+      TIER2_API_KEY: "${TIER2_API_KEY:-${OPENROUTER_API_KEY}}"
+      TIER2_API_FORMAT: "${TIER2_API_FORMAT:-auto}"
+      TIER3_URL: "${TIER3_URL:-https://openrouter.ai/api/v1}"
+      TIER3_MODEL: "${TIER3_MODEL:-anthropic/claude-opus-4-6}"
+      TIER3_API_KEY: "${TIER3_API_KEY:-${OPENROUTER_API_KEY}}"
+      TIER3_API_FORMAT: "${TIER3_API_FORMAT:-auto}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+      CANARY_SALT: "${CANARY_SALT}"
+    volumes:
+      - ./config:/app/config:ro
+      - ${VAULT_HOST_PATH:-./vault}:/app/vault
+      - ./skills:/opt/openclaw/skills:ro
+      - ./graphrag:/app/graphrag:ro
+    networks:
+      - backend
+      - webaccess
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      - redis
+      - postgres
+      - neo4j
+      - chroma
+      - searxng
+      - openclaw
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # Monitoring  –  anomaly detection + scheduler
+  # ──────────────────────────────────────────────
+  monitoring:
+    build: ./monitoring
+    container_name: jarvis-monitoring
+    environment:
+      DATABASE_URL: "postgresql://openclaw:${POSTGRES_PASSWORD}@postgres:5432/audit"
+      REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+      CONFIG_DIR: "/app/config"
+      VAULT_PATH: "/app/vault"
+    volumes:
+      - ./config:/app/config:ro
+      - ${VAULT_HOST_PATH:-./vault}:/app/vault:ro
+    networks:
+      - backend
+    depends_on:
+      - postgres
+      - redis
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # Improvement Worker  –  boucle d'auto-amélioration
+  # Surveille Redis, appelle Claude, déploie les skills validés par the Operator
+  # ──────────────────────────────────────────────
+  improvement-worker:
+    build: ./improvement-worker
+    container_name: jarvis-improvement-worker
+    environment:
+      REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"
+      WHATSAPP_PHONE_ID: "${WHATSAPP_PHONE_ID}"
+      WHATSAPP_TOKEN: "${WHATSAPP_TOKEN}"
+      OPERATOR_PHONE_NUMBER: "${OPERATOR_PHONE_NUMBER:-${ALLOWED_SENDER}}"
+      SKILLS_DIR: "/opt/openclaw/skills"
+      SKILL_HASHES_PATH: "/opt/openclaw/config/skill_hashes.json"
+      DOCKER_CONTAINER_NAME: "jarvis-proxy"
+    volumes:
+      - ./skills:/opt/openclaw/skills          # déploiement des nouveaux skills
+      - ./config:/opt/openclaw/config          # mise à jour de skill_hashes.json
+      - /var/run/docker.sock:/var/run/docker.sock  # pour redémarrer security-proxy
+    networks:
+      - backend
+      - webaccess
+    depends_on:
+      - redis
+      - security-proxy
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # Foreman  –  Chef de Chantier autonome
+  # Orchestre Claude API pour implementer des projets
+  # ──────────────────────────────────────────────
+  foreman:
+    build: ./foreman
+    container_name: jarvis-foreman
+    environment:
+      DATABASE_URL: "postgresql://openclaw:${POSTGRES_PASSWORD}@postgres:5432/audit"
+      REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"
+      WHATSAPP_PHONE_ID: "${WHATSAPP_PHONE_ID}"
+      WHATSAPP_TOKEN: "${WHATSAPP_TOKEN}"
+      OPERATOR_PHONE_NUMBER: "${OPERATOR_PHONE_NUMBER:-${ALLOWED_SENDER}}"
+      WORKSPACE_DIR: "/opt/foreman/workspace"
+      JARVIS_DIR: "/opt/jarvis"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+    volumes:
+      - foreman-workspace:/opt/foreman/workspace    # Workspace Git persistant
+      - ./:/opt/jarvis:ro                           # Code JARVIS en lecture seule
+      - ${VAULT_HOST_PATH:-./vault}:/opt/vault:ro   # Vault pour contexte GraphRAG
+    networks:
+      - backend
+      - webaccess
+    depends_on:
+      - redis
+      - postgres
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # WhatsApp Bridge  –  webhook ingress
+  # Connecté à backend (security-proxy) ET gateway (Caddy)
+  # ──────────────────────────────────────────────
+  whatsapp-bridge:
+    build: ./whatsapp-bridge
+    container_name: jarvis-whatsapp
+    environment:
+      WHATSAPP_PHONE_ID: "${WHATSAPP_PHONE_ID}"
+      WHATSAPP_TOKEN: "${WHATSAPP_TOKEN}"
+      WHATSAPP_VERIFY_TOKEN: "${WHATSAPP_VERIFY_TOKEN}"
+      ALLOWED_SENDER: "${OPERATOR_PHONE_NUMBER}"
+      SECURITY_PROXY_URL: "http://security-proxy:8000"
+      RED_OVERRIDE_PASSWORD: "${RED_OVERRIDE_PASSWORD}"
+    networks:
+      - backend
+      - gateway
+    volumes:
+      - whisper-cache:/root/.cache/huggingface
+    depends_on:
+      - security-proxy
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+    restart: unless-stopped

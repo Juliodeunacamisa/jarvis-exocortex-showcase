@@ -1,0 +1,44 @@
+version: "3.8"
+
+# ============================================================
+#  Gateway Caddy — Porte d'entrée du serveur
+#  Déployé dans /opt/gateway/ sur le serveur
+#
+#  Ce fichier est INDÉPENDANT de n8n et de JARVIS.
+#  Il gère uniquement le TLS et le routing des domaines.
+#
+#  Avant de déployer :
+#    docker network create gateway
+#
+#  Déploiement :
+#    cd /opt/gateway && docker compose up -d
+# ============================================================
+
+networks:
+  gateway:
+    external: true
+    name: gateway
+
+volumes:
+  caddy-data:
+  caddy-config:
+
+services:
+  caddy:
+    image: caddy:2.9-alpine
+    container_name: gateway-caddy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - gateway
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    restart: unless-stopped

@@ -1,0 +1,26 @@
+# ============================================================
+#  Gateway Caddy — Nouveau serveur Hetzner (16GB, x86_64)
+#  Porte d'entrée JARVIS sur jarvis.example.com
+#  Déployé dans /opt/gateway/ sur le serveur
+#
+#  n8n reste sur l'ancien serveur (203.0.113.10) pour l'instant.
+#  Ajouter un bloc n8n.example.com ici lors de la migration n8n.
+# ============================================================
+
+jarvis.example.com {
+    reverse_proxy jarvis-whatsapp:3000
+
+    header {
+        -Server
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Content-Security-Policy "default-src 'none'"
+        Referrer-Policy "no-referrer"
+    }
+
+    log {
+        output stdout
+        format json
+    }
+}

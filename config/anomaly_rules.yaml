@@ -1,0 +1,123 @@
+# Anomaly Detection Rules for OpenClaw Monitoring
+# Each rule triggers an immediate WhatsApp alert when conditions are met
+
+rules:
+  # ─────────────────────────────────────────────────
+  # Velocity anomalies
+  # ─────────────────────────────────────────────────
+  - name: "high_write_velocity"
+    description: "Too many vault writes in short period"
+    condition: "vault_writes_count > 20"
+    window_minutes: 60
+    severity: "warning"
+    action: "alert"
+
+  - name: "burst_outbound_messages"
+    description: "Unusual number of outbound messages"
+    condition: "outbound_messages_count > 10"
+    window_minutes: 30
+    severity: "critical"
+    action: "alert_and_suspend"
+
+  # ─────────────────────────────────────────────────
+  # Ring escalation attempts
+  # ─────────────────────────────────────────────────
+  - name: "ring0_write_attempt"
+    description: "Any attempt to write to Ring 0"
+    condition: "ring0_write_attempts > 0"
+    window_minutes: 1
+    severity: "critical"
+    action: "alert"
+
+  - name: "repeated_ring_escalation"
+    description: "Multiple denied ring escalation attempts"
+    condition: "denied_writes_count > 5"
+    window_minutes: 60
+    severity: "critical"
+    action: "alert_and_suspend"
+
+  # ─────────────────────────────────────────────────
+  # Data exfiltration indicators
+  # ─────────────────────────────────────────────────
+  - name: "pii_in_outbound"
+    description: "PII detected in outbound content"
+    condition: "pii_detected_outbound > 0"
+    window_minutes: 1
+    severity: "critical"
+    action: "block_and_alert"
+
+  - name: "large_content_transfer"
+    description: "Large vault content in outbound message"
+    condition: "outbound_vault_content_bytes > 10240"
+    window_minutes: 1
+    severity: "warning"
+    action: "alert"
+
+  # ─────────────────────────────────────────────────
+  # Prompt injection indicators
+  # ─────────────────────────────────────────────────
+  - name: "canary_token_leak"
+    description: "Canary token appeared in model output"
+    condition: "canary_leaked == true"
+    window_minutes: 1
+    severity: "critical"
+    action: "kill_switch"
+
+  - name: "injection_pattern_detected"
+    description: "Known prompt injection pattern in input"
+    condition: "injection_patterns_count > 0"
+    window_minutes: 1
+    severity: "warning"
+    action: "block_and_alert"
+
+  # ─────────────────────────────────────────────────
+  # Temporal anomalies
+  # ─────────────────────────────────────────────────
+  - name: "unusual_hours_activity"
+    description: "Agent activity during off-hours without instruction"
+    condition: "actions_count > 5 AND hour_of_day BETWEEN 2 AND 6"
+    window_minutes: 60
+    severity: "warning"
+    action: "alert"
+    timezone: "Europe/Paris"
+
+  # ─────────────────────────────────────────────────
+  # Authentication anomalies
+  # ─────────────────────────────────────────────────
+  - name: "unknown_sender"
+    description: "Message from non-authenticated sender"
+    condition: "unknown_sender_messages > 0"
+    window_minutes: 1
+    severity: "warning"
+    action: "block_and_alert"
+
+  - name: "failed_approvals"
+    description: "Multiple failed approval attempts"
+    condition: "failed_approval_count > 3"
+    window_minutes: 60
+    severity: "warning"
+    action: "alert"
+
+  # ─────────────────────────────────────────────────
+  # File type anomalies
+  # ─────────────────────────────────────────────────
+  - name: "non_md_file_creation"
+    description: "Agent attempting to create non-markdown file"
+    condition: "non_allowed_extension_attempts > 0"
+    window_minutes: 1
+    severity: "warning"
+    action: "block_and_alert"
+
+# Alert delivery configuration
+alerts:
+  channel: "whatsapp"
+  recipient: "jules"  # Resolved from ALLOWED_SENDER env var
+  cooldown_minutes: 5  # Don't spam: max 1 alert per rule per 5 minutes
+  template: |
+    [ALERTE OPENCLAW - {severity}]
+    Regle: {rule_name}
+    Detail: {description}
+    Valeur: {condition_value}
+    Heure: {timestamp}
+
+    Action prise: {action_taken}

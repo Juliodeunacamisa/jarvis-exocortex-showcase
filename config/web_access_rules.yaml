@@ -1,0 +1,54 @@
+# Web Access Rules for JARVIS Agent
+# Controls which websites the agent can access
+
+web_access:
+  mode: allowlist_with_exclusions   # Everything allowed except blocked
+
+  blocked_domains:
+    # Banking & Finance
+    - "*.bank.*"
+    - "online-banking.*"
+    - "paypal.com"
+    - "stripe.com/dashboard*"
+    - "wise.com"
+
+    # Government login portals
+    - "*.gov.*/login*"
+    - "*.gouv.fr/login*"
+    - "*.gc.ca/login*"
+
+    # Password managers
+    - "*.1password.com"
+    - "*.lastpass.com"
+    - "*.bitwarden.com"
+
+  blocked_patterns:
+    # Authentication pages
+    - "*/login*"
+    - "*/signin*"
+    - "*/auth/*"
+    - "*/oauth/*"
+
+    # Payment pages
+    - "*/checkout*"
+    - "*/payment*"
+    - "*/billing*"
+    - "*/purchase*"
+
+    # Account management
+    - "*/settings/security*"
+    - "*/account/password*"
+    - "*/admin/*"
+
+  allowed_exceptions:
+    # Override blocked_patterns for these specific domains
+    - "github.com/login"      # Agent may need to view public repos
+    - "stackoverflow.com"
+
+  rate_limits:
+    requests_per_minute: 30
+    requests_per_hour: 500
+    max_page_size_mb: 10
+    max_concurrent_requests: 5
+
+  logging: full   # Log every request with URL, timestamp, result

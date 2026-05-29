@@ -1,0 +1,17 @@
+# PII Whitelist — Known-safe personal information
+# These are the Operator' own identifiers used for SENDING (FROM field)
+# They should NEVER be exposed in outbound content to third parties
+
+emails:
+  - "user@example.com"  # Primary email, used as sender only
+
+# Phone numbers are NOT whitelisted — always redact in outbound
+# Addresses are NOT whitelisted — always redact in outbound
+# Financial info is NEVER whitelisted
+
+# Third-party PII that must ALWAYS be redacted
+# (detected automatically by pii_redactor.py)
+protected_contacts:
+  - description: "Co-founder RevUp"
+    # Email pattern stored as hash, not plaintext
+    email_hash: "REPLACE_WITH_SHA256_OF_CONTACT_EMAIL"

@@ -1,0 +1,31 @@
+# Secrets — NE JAMAIS COMMIT
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Docker volumes / runtime data
+vault/
+logs/
+output/
+.cache/
+.pytest_cache/
+*.log
+
+# IDE
+.vscode/
+.idea/
+
+# Obsidian metadata
+.obsidian/
